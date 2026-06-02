@@ -188,7 +188,10 @@ const onGetMetadata = debounce(
 	},
 	1000,
 	{
-		signal: AbortSignal.timeout(5000),
+		// NOTE: do NOT pass `signal: AbortSignal.timeout(...)` here. es-toolkit's
+		// debounce treats an aborted signal as a permanent cancellation, so a
+		// timeout would disable metadata fetching forever a few seconds after the
+		// form mounts — leaving the "Add" button stuck/disabled (issues #177, #180).
 		edges: ['trailing']
 	}
 );

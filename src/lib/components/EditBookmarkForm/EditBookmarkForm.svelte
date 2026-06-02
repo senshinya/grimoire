@@ -193,7 +193,10 @@ const onGetMetadata = debounce(
 		}
 	},
 	500,
-	{ signal: AbortSignal.timeout(5000), edges: ['trailing'] }
+	// No `signal: AbortSignal.timeout(...)`: es-toolkit treats an aborted signal
+	// as permanent cancellation, which would freeze metadata fetching a few
+	// seconds after mount (same root cause as issues #177/#180).
+	{ edges: ['trailing'] }
 );
 </script>
 

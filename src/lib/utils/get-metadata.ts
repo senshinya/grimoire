@@ -32,6 +32,33 @@ const getIconUrl = async (pageUrl: string, iconPath: string): Promise<string> =>
 	return '';
 };
 
+// A browser-like User-Agent and a hard timeout. Many sites reject the default
+// runtime UA (yielding 403/empty bodies), and without a timeout a slow/unreachable
+// host hangs the request. Failures must NOT throw — see fetchHtml below (issue #171).
+const FETCH_TIMEOUT_MS = 15000;
+const BROWSER_USER_AGENT =
+	'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+
+async function fetchHtml(url: string): Promise<string> {
+	try {
+		const response = await fetch(url, {
+			headers: { 'User-Agent': BROWSER_USER_AGENT, Accept: 'text/html,*/*' },
+			signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
+		});
+		if (!response.ok) {
+			console.error(`fetchHtml: ${url} returned HTTP ${response.status}`);
+			return '';
+		}
+		return await response.text();
+	} catch (error) {
+		// DNS failure, connection refused, TLS error, timeout, offline, etc.
+		// Return empty HTML so the caller can still produce a minimal bookmark
+		// from the URL itself instead of failing the whole request (issue #171).
+		console.error(`fetchHtml: failed to fetch ${url}:`, error);
+		return '';
+	}
+}
+
 const removeExtraEmptyLines = (html: string) => html.replace(/\n\s*\n/g, '\n');
 const htmlToText = (html: string) => removeExtraEmptyLines(convert(html, { wordwrap: false }));
 const sanitizeHtml = (html: string) => sanitize(html);
@@ -86,7 +113,9 @@ async function urlMetadataScraper(html: string, url: string): Promise<Partial<Me
 			url,
 			iconUrls?.[0] || urlMetadataMetadata?.favicons?.[0]?.href || ''
 		);
-		const mainImageUrl: string = urlMetadataMetadata?.image || urlMetadataMetadata?.['og:image'];
+		// Guard against undefined: when neither `image` nor `og:image` is present,
+		// calling `.includes()` on `undefined` throws and discards all metadata.
+		const mainImageUrl: string = urlMetadataMetadata?.image || urlMetadataMetadata?.['og:image'] || '';
 
 		return {
 			url: urlMetadataMetadata?.url || urlMetadataMetadata?.['og:url'],
@@ -104,7 +133,7 @@ async function urlMetadataScraper(html: string, url: string): Promise<Partial<Me
 
 export async function getMetadata(url: string, providedHtml?: string): Promise<Metadata> {
 	const startTime = performance.now();
-	const html: string = providedHtml || (await fetch(url).then((res: Response) => res.text()));
+	const html: string = providedHtml || (await fetchHtml(url));
 	const fetchHtmlTime = providedHtml ? 0 : performance.now() - startTime;
 
 	const urlMetadataStart = performance.now();
@@ -135,7 +164,11 @@ export async function getMetadata(url: string, providedHtml?: string): Promise<M
 	console.debug(logs);
 
 	return {
-		url: urlMetadataMetadata?.url || articleExtractorMetadata?.url || url,
+		// Always keep the URL the user actually asked to bookmark. Scrapers can
+		// report a different URL (e.g. a schema.org ImageObject's itemprop url),
+		// which previously hijacked the bookmark so it opened the header image
+		// instead of the page (issue #152).
+		url,
 		domain,
 		title: urlMetadataMetadata?.title || articleExtractorMetadata?.title || '',
 		description:

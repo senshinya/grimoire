@@ -225,7 +225,13 @@ const onSetSelectedCategory = () => {
 							step.set(3);
 						}
 					} else {
-						showToast.error('Failed to import bookmarks');
+						// Surface the server's actual reason instead of a generic message
+						// so failures are no longer "silent" (issue #191).
+						// @ts-ignore-next-line
+						const reason = result?.data?.error;
+						showToast.error(
+							reason ? `Failed to import bookmarks: ${reason}` : 'Failed to import bookmarks'
+						);
 					}
 					update();
 				};
